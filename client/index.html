@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Cal+Sans&family=DM+Sans:ital,opsz,wght@0,9..40,100..1000;1,9..40,100..1000&display=swap" rel="stylesheet">
-    <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+    <link rel="icon" type="image/svg+xml" href="./assets/faviconEvent.svg">
     <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
 </head>
 <body>
@@ -121,7 +121,7 @@
     </div>
     
     <div id="loadingScreen">
-        <img src="/client/assets/favicon.svg">
+        <img src="/client/assets/faviconEvent.svg">
         <div id="loadingAnimation">
             <div class="dot"></div>
             <div class="dot"></div>
@@ -132,7 +132,10 @@
     <div id="webContainer">
         <div id="sidebar">
             <div id="userSidebar">
-                <img id="profilePicture" src="/client/assets/pfp.png">
+                <div id="pfpWrapper">
+                    <img id="profilePicture" src="/client/assets/pfp.png">
+                    <img id="hat" src="/client/assets/hat.png">
+                </div>
                 <div id="userSidebarText">
                     <span id="username" title="Change username"></span>
                     <a id="logOut">Log out</a>
@@ -198,7 +201,7 @@
             <div id="guidelinesContainer" class="hidden app-view">
                 <div id="guidelines">
                     <div id="guidelinesHeader">
-                        <img src="assets/favicon.svg">
+                        <img src="assets/faviconEvent.svg">
                         <h1>Community Guidelines</h1>
                     </div>
                     <h2>Welcome</h2>

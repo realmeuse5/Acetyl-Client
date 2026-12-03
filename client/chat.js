@@ -38,7 +38,10 @@ const VOICE_THEMES = {
     admin: "linear-gradient(135deg, #4E00CA, #FF0044)"
 };
 const userCache = {};
-
+const RAPIDAPI_KEY = "e452917639msh3e1d3638f3dfda0p18658ejsn7f02a7ccf1d8";
+const RAPIDAPI_HOST = "instagram-downloader-download-instagram-videos-stories1.p.rapidapi.com"
+const RAPIDAPI_DOWNLOAD_URL = `https://${RAPIDAPI_HOST}/youtube/download`;
+const YT_REGEX = /(?:https?:\/\/)?(?:www\.|m\.|music\.)?(?:youtube\.com\/(?:watch\?[^\s<]*v=|embed\/|shorts\/)|youtu\.be\/)([A-Za-z0-9_-]{11})(?:[^\s<]*)/i;
 
 // GLOBALS
 let uid = null;
@@ -2484,6 +2487,11 @@ function displayMessage(msg, isGrouped) {
         textEl.classList.add("text");
         textEl.innerHTML = formatMessage(msg.text);
         wrapper.appendChild(textEl);
+
+        const ytMatch = parseYTUrl(msg.text);
+        if (ytMatch) {
+            wrapper.appendChild(buildYTCard(ytMatch));
+        }
     }
 
     if (msg.action && msg.action.type === "JOIN_VOICE") {
@@ -2689,6 +2697,131 @@ function getProfile(targetUid, onUpdate) {
     }).catch(err => console.error("Profile resolution failed:", err));
 
     return fallback;
+}
+
+
+// YOUTUBE
+function parseYTUrl(text) {
+    if (!text) return null;
+    const match = text.match(YT_REGEX);
+    if (!match) return null;
+
+    const rawUrl = match[0].startsWith("http") ? match[0] : `https://${match[0]}`;
+    return {
+        videoId: match[1],
+        url: rawUrl.replace(/[.,;!?]+$/, "")
+    };
+}
+
+async function getYTDownload(videoUrl) {
+    const res = await fetch(RAPIDAPI_DOWNLOAD_URL, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "x-rapidapi-key": RAPIDAPI_KEY,
+            "x-rapidapi-host": RAPIDAPI_HOST
+        },
+        body: JSON.stringify({
+            url: videoUrl,
+            format: "1080p"
+        })
+    });
+
+    if (!res.ok) {
+        throw new Error(`Request failed (${res.status})`);
+    }
+
+    const data = await res.json();
+    const downloadUrl = data?.download_url || data?.data?.download_url;
+    if (!data?.ok || !downloadUrl) {
+        throw new Error("Missing download_url in response");
+    }
+
+    return {
+        videoId: data.video_id,
+        filename: data.filename || null,
+        downloadUrl,
+        thumbnail: data.thumbnails?.max || data.thumbnails?.low || null
+    };
+}
+
+function buildYTCard({ videoId, url }) {
+    const card = document.createElement("div");
+    card.className = "yt-card";
+
+    const stage = document.createElement("div");
+    stage.className = "yt-stage";
+
+    const thumb = document.createElement("img");
+    thumb.className = "yt-thumb";
+    thumb.src = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+    thumb.alt = "YouTube";
+
+    const watchBtn = document.createElement("button");
+    watchBtn.type = "button";
+    watchBtn.className = "yt-watch-btn";
+    watchBtn.textContent = "▶";
+
+    const loadingText = document.createElement("div");
+    loadingText.className = "yt-loading hidden";
+    loadingText.textContent = "Loading...";
+
+    const playerBox = document.createElement("div");
+    playerBox.className = "yt-player hidden";
+
+    let cachedDownloadUrl = null;
+
+    function resetToStage() {
+        const vid = playerBox.querySelector("video");
+        if (vid) {
+            vid.pause();
+            vid.removeAttribute("src");
+            vid.load();
+        }
+        playerBox.replaceChildren();
+        playerBox.classList.add("hidden");
+        stage.classList.remove("hidden", "loading");
+        loadingText.classList.add("hidden");
+        watchBtn.classList.remove("hidden");
+        watchBtn.disabled = false;
+    }
+
+    watchBtn.addEventListener("click", async () => {
+        watchBtn.disabled = true;
+        watchBtn.classList.add("hidden");
+        stage.classList.add("loading");
+        loadingText.classList.remove("hidden");
+
+        try {
+            if (!cachedDownloadUrl) {
+                const info = await getYTDownload(url);
+                cachedDownloadUrl = info.downloadUrl;
+            }
+
+            const videoEl = document.createElement("video");
+            videoEl.className = "yt-video";
+            videoEl.src = cachedDownloadUrl;
+            videoEl.controls = true;
+            videoEl.playsInline = true;
+            videoEl.preload = "metadata";
+
+            videoEl.addEventListener("error", resetToStage);
+
+            playerBox.replaceChildren(videoEl);
+            loadingText.classList.add("hidden");
+            stage.classList.remove("loading");
+            stage.classList.add("hidden");
+            playerBox.classList.remove("hidden");
+            videoEl.play().catch(() => {});
+        } catch (err) {
+            console.error("[Acetyl YT]", err);
+            resetToStage();
+        }
+    });
+
+    stage.append(thumb, watchBtn, loadingText);
+    card.append(stage, playerBox);
+    return card;
 }
 
 

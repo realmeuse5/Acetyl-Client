@@ -432,11 +432,29 @@ a {
     background-position: 0% 0;
 }
 
-#profilePicture {
+#pfpWrapper {
+    position: relative;
     height: 70%;
+    margin-left: 15px;
+    flex-shrink: 0;
+}
+
+#hat {
+    position: absolute;
+    left: -7px;
+    top: -10px;  
+    width: 50px;
+    height: auto;
+    pointer-events: none;
+}
+
+#profilePicture {
+    height: 100%;
+    width: auto;
+    aspect-ratio: 1 / 1;
     border-radius: 50%;
     object-fit: cover;
-    margin-left: 15px;
+    display: block;
 }
 
 #logOut {
@@ -993,6 +1011,78 @@ a {
     outline: #313135 solid 1px;
 }
 
+.yt-card {
+    position: relative;
+    max-width: 460px;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    margin-top: 8px;
+    overflow: hidden;
+    border-radius: 6px;
+    background-color: #000000;
+    margin-bottom: 10px;
+    margin-left: 20px;
+}
+
+.yt-stage,
+.yt-player {
+    position: relative;
+    width: 100%;
+    height: 100%;
+}
+
+.yt-thumb {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: filter 0.2s ease, opacity 0.2s ease;
+}
+
+.yt-stage.loading .yt-thumb {
+    filter: brightness(0.35);
+}
+
+.yt-watch-btn {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 2;
+    border: none;
+    font-size: 2rem;
+    color: #ffffff;
+    cursor: pointer;
+    background: none;
+    transition: transform 0.3s ease;
+}
+
+.yt-watch-btn:hover {
+    transform: translate(-50%, -50%) scale(1.1);
+}
+
+.yt-loading {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 3;
+    color: #ffffff;
+    background: none;
+    font-size: 20px;
+}
+
+.yt-video {
+    width: 100%;
+    height: 100%;
+    display: block;
+    object-fit: contain;
+}
+
+.yt-card .hidden {
+    display: none !important;
+}
+
 .msg-join-voice-btn {
     display: flex;
     align-items: center;
@@ -1002,15 +1092,14 @@ a {
     padding: 5px 0;
     margin: 15px;
     border: none;
-    border-radius: 8px;
+    border-radius: 6px;
     font-family: "DM Sans", sans-serif;
     font-size: 1rem;
     font-weight: 500;
     color: #ffffff;
     background-color: #3a3a40;
     cursor: pointer;
-    transition:
-        transform 0.15s ease;
+    transition: transform 0.15s ease;
 }
 
 .msg-join-voice-btn:hover {
