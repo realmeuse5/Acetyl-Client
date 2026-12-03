@@ -1900,7 +1900,7 @@ function markServerAsRead(serverId) {
 
 // CREATE SERVER
 async function createServer() {
-    if (myServers.length >= 5) {
+    if (myServers.length >= 5 && !isAdmin) {
         alert("Server limit reached");
         return;
     }
