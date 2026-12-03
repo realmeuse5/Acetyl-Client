@@ -1,0 +1,10 @@
+User-agent: *
+Disallow: /legal
+Disallow: /pricing
+Disallow: /client
+Allow: /
+Allow: /terms
+Allow: /privacy
+Allow: /support
+
+Sitemap: https://acetyl.cc/sitemap.xml
