@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>Acetyl Client | Redirecting...</title>
+</head>
+<body>
+  <a id="fallback" href="https://example.com" target="_blank" rel="noopener noreferrer">Open Acetyl Client</a>
+
+  <script>
+    const TARGET_URL = "https://example.com";
+    document.getElementById("fallback").href = TARGET_URL;
+
+    const win = window.open(TARGET_URL, "_blank", "noopener,noreferrer");
+  </script>
+</body>
+</html>

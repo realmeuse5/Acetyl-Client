@@ -84,6 +84,7 @@ let muteUnsub = null;
 let lastUploadTimestamp = 0;
 let isHandlingSignup = false;
 let lastVoiceUsers = [];
+let noDM = false;
 
 
 // UI ELEMENTS
@@ -680,6 +681,31 @@ function attachUIListeners() {
             return;
         }
 
+        if (e.key === "Backspace") {
+            const mentionEl = messageInputEl.querySelector(".input-mention");
+            const selection = window.getSelection();
+            if (mentionEl && selection && selection.rangeCount > 0) {
+                const range = selection.getRangeAt(0);
+                if (
+                    range.collapsed &&
+                    mentionEl.nextSibling &&
+                    range.startContainer === mentionEl.nextSibling &&
+                    range.startOffset <= 1
+                ) {
+                    e.preventDefault();
+                    mentionEl.replaceWith(document.createTextNode(mentionEl.textContent));
+                    noDM = true;
+
+                    const newRange = document.createRange();
+                    newRange.selectNodeContents(messageInputEl);
+                    newRange.collapse(false);
+                    selection.removeAllRanges();
+                    selection.addRange(newRange);
+                    return;
+                }
+            }
+        }
+
         if (e.key === "Enter" && !e.shiftKey) {
             e.preventDefault(); 
 
@@ -700,8 +726,11 @@ function attachUIListeners() {
     messageInputEl.addEventListener("input", () => {
         if (!messageInputEl.innerText.trim()) {
             messageInputEl.innerHTML = "";
+            noDM = false;
             return;
         }
+
+        if (noDM) return;
 
         const text = messageInputEl.innerText;
         const atIndex = text.indexOf("@");
@@ -2178,7 +2207,7 @@ async function sendMessage() {
 
     if (isMuted && !isAdmin) return;
 
-    const dm = parseDM(text);
+    const dm = noDM ? null : parseDM(text);
 
     if (!text && !file) return;
     if (text && text.length > 1000) return;
@@ -2254,6 +2283,7 @@ async function sendMessage() {
     fileInputEl.value = "";
     attachedFileLabelEl.textContent = "";
     attachedFileLabelEl.classList.add("hidden");
+    noDM = false;
 }
 
 function parseDM(text) {
