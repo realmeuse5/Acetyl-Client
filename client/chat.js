@@ -683,26 +683,18 @@ function attachUIListeners() {
 
         if (e.key === "Backspace") {
             const mentionEl = messageInputEl.querySelector(".input-mention");
-            const selection = window.getSelection();
-            if (mentionEl && selection && selection.rangeCount > 0) {
-                const range = selection.getRangeAt(0);
-                if (
-                    range.collapsed &&
-                    mentionEl.nextSibling &&
-                    range.startContainer === mentionEl.nextSibling &&
-                    range.startOffset <= 1
-                ) {
-                    e.preventDefault();
-                    mentionEl.replaceWith(document.createTextNode(mentionEl.textContent));
-                    noDM = true;
+            if (mentionEl && mentionEl.nextSibling === null) {
+                e.preventDefault();
+                mentionEl.replaceWith(document.createTextNode(mentionEl.textContent));
+                noDM = true;
 
-                    const newRange = document.createRange();
-                    newRange.selectNodeContents(messageInputEl);
-                    newRange.collapse(false);
-                    selection.removeAllRanges();
-                    selection.addRange(newRange);
-                    return;
-                }
+                const range = document.createRange();
+                const selection = window.getSelection();
+                range.selectNodeContents(messageInputEl);
+                range.collapse(false);
+                selection.removeAllRanges();
+                selection.addRange(range);
+                return;
             }
         }
 
