@@ -27,6 +27,7 @@ const DEFAULT_SETTINGS = {
   startupServer: 'public',
   startupSidebar: false,
   voiceTheme: 'none',
+  autoMute: false,
 };
 const VOICE_THEMES = {
     sunset: "linear-gradient(135deg, #FF6B4A, #FFB347)",
@@ -1974,6 +1975,11 @@ async function joinServer() {
         return;
     }
 
+    if (code == "announcements") {
+        switchServer("announcements");
+        return;
+    }
+
     const kickSnap = await get(ref(db, `servers/${code}/kicked/${uid}`));
     if (kickSnap.exists()) {
         alert("You have been kicked from this server.");
@@ -3305,6 +3311,26 @@ async function _joinVoiceChat(serverCode) {
 
     if (!audioSuccess) return;
 
+    if (appSettings.autoMute) {
+        vcMuted = true;
+        if (localAudioStream) {
+            localAudioStream.getAudioTracks().forEach(track => {
+                track.enabled = false;
+            });
+        }
+        if (voiceMuteBtnEl) {
+            const iconEl = voiceMuteBtnEl.querySelector("i");
+            if (iconEl) iconEl.className = "fa-solid fa-microphone-slash";
+            voiceMuteBtnEl.classList.add("muted");
+            voiceMuteBtnEl.title = "Unmute";
+        }
+    } else if (voiceMuteBtnEl) {
+        const iconEl = voiceMuteBtnEl.querySelector("i");
+        if (iconEl) iconEl.className = "fa-solid fa-microphone";
+        voiceMuteBtnEl.classList.remove("muted");
+        voiceMuteBtnEl.title = "Mute";
+    }
+
     currentVoiceServer = serverCode;
     voiceSessionId = createSessionId();
     lastVoiceUsers = [];
@@ -3441,6 +3467,11 @@ async function _leaveVoiceChat(serverCode, myUid) {
         card.remove();
     });
 
+    const gridEl = document.querySelector(".voice-grid");
+    if (gridEl) {
+        gridEl.classList.remove("expanded");
+    }
+
     Object.keys(remoteScreenTracks).forEach(key => {
         delete remoteScreenTracks[key];
     });
@@ -3522,10 +3553,7 @@ function listenToVoiceUsers(serverCode) {
         voiceUsersUnsub();
     }
 
-    const voiceRef = ref(
-        db,
-        `servers/${serverCode}/voice`
-    );
+    const voiceRef = ref(db,`servers/${serverCode}/voice`);
 
     voiceUsersUnsub = onValue(voiceRef, (snapshot) => {
         if (currentVoiceServer !== serverCode) return;
@@ -3534,9 +3562,7 @@ function listenToVoiceUsers(serverCode) {
 
         if (!gridEl) return;
 
-        const users = snapshot.exists()
-            ? snapshot.val()
-            : {};
+        const users = snapshot.exists() ? snapshot.val() : {};
 
         const activeUids = Object.keys(users);
 
@@ -3573,11 +3599,7 @@ function listenToVoiceUsers(serverCode) {
             const remoteUser = users[remoteUid];
             const existingPc = peerConnections[remoteUid];
 
-            if (
-                !remoteUser ||
-                existingPc._remoteVoiceSessionId !==
-                    (remoteUser.voiceSessionId || "legacy")
-            ) {
+            if (!remoteUser || existingPc._remoteVoiceSessionId !== (remoteUser.voiceSessionId || "legacy")) {
                 cleanupPeerConnection(remoteUid);
             }
         });
@@ -3593,19 +3615,10 @@ function listenToVoiceUsers(serverCode) {
                 const remoteSessionId =
                     userData.voiceSessionId || "legacy";
 
-                if (
-                    !peerConnections[userUid] ||
-                    peerConnections[userUid]._remoteVoiceSessionId !==
-                        remoteSessionId
-                ) {
+                if (!peerConnections[userUid] || peerConnections[userUid]._remoteVoiceSessionId !== remoteSessionId) {
                     const isInitiator = uid < userUid;
 
-                    createPeerConnection(
-                        userUid,
-                        isInitiator,
-                        serverCode,
-                        remoteSessionId
-                    );
+                    createPeerConnection(userUid, isInitiator, serverCode, remoteSessionId);
                 }
             }
         });
@@ -4792,7 +4805,15 @@ function removeScreenCard(ownerUid) {
             video.srcObject = null;
         }
 
+        const wasExpanded = card.classList.contains("expanded");
         card.remove();
+
+        if (wasExpanded) {
+            const gridEl = document.querySelector(".voice-grid");
+            if (gridEl) {
+                gridEl.classList.remove("expanded");
+            }
+        }
     }
 }
 
@@ -4861,6 +4882,23 @@ function renderScreenCard(stream, ownerUid, ownerName, sessionId, remoteTrack) {
             "background:rgba(0,0,0,0.5)", "color:#fff",
             "font-size:14px", "pointer-events:none"
         ].join(";");
+
+        card.title = "Click to fullscreen";
+        card.addEventListener("click", () => {
+            const isExpanding = !card.classList.contains("expanded");
+
+            gridEl.querySelectorAll(".screen-share-card.expanded").forEach(el => {
+                el.classList.remove("expanded");
+                el.title = "Click to fullscreen";
+            });
+
+            if (isExpanding) {
+                card.classList.add("expanded");
+                card.title = "Click to restore";
+            }
+
+            gridEl.classList.toggle("expanded", isExpanding);
+        });
 
         card.appendChild(video);
         card.appendChild(usernameContainer);
@@ -5054,6 +5092,7 @@ function initSettingsUI() {
         'setting-notifications': 'notifications',
         'setting-unread-badge': 'unreadBadge',
         'setting-pfp': 'showPfp',
+        'setting-auto-mute': 'autoMute',
         'setting-startup-sidebar': 'startupSidebar',
     };
 
@@ -5421,8 +5460,6 @@ async function showMessageContextMenu(e, msg) {
 async function showServerContextMenu(e, serverCode) {
     e.preventDefault(); 
     e.stopPropagation();
-
-    if (serverCode === "public" || serverCode === "announcements") return;
 
     contextMenuTargetServer = serverCode;
 
