@@ -3290,8 +3290,8 @@ async function _joinVoiceChat(serverCode) {
             const users = voiceSnapshot.val();
             const userCount = Object.keys(users).length;
 
-            if (!users[uid] && userCount >= 6) {
-                alert("This voice chat is full (maximum 6 people).");
+            if (!users[uid] && userCount >= 15) {
+                alert("This voice chat is full (maximum 15 people).");
                 return;
             }
         }
