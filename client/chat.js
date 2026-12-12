@@ -1440,10 +1440,7 @@ async function generateHWID() {
         const canvas = document.createElement('canvas');
         const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
         if (gl) {
-            const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-            if (debugInfo) {
-                renderer = gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) || gl.getParameter(37446);
-            }
+            renderer = gl.getParameter(gl.RENDERER) || "unknown";
         }
     } catch (e) {
     }
@@ -2387,8 +2384,8 @@ async function enforceMessageLimit() {
     const messages = snapshot.val();
     const keys = Object.keys(messages);
 
-    if (keys.length > 100) {
-        const excess = keys.length - 100;
+    if (keys.length > 200) {
+        const excess = keys.length - 200;
         const toDelete = keys.slice(0, excess);
 
         for (const key of toDelete) {
