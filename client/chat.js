@@ -3,7 +3,8 @@ import { db, auth, noAuthMode, initAuthMode } from "./firebase-init.js";
 import { 
     ref, push, onChildAdded, onChildRemoved, onChildChanged, 
     remove, get, child, set, onDisconnect, onValue,
-    serverTimestamp, query, orderByChild, runTransaction
+    serverTimestamp, query, orderByChild, orderByKey, runTransaction,
+    limitToLast, limitToFirst, startAt
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-database.js";
 import { 
     createUserWithEmailAndPassword, 
@@ -153,6 +154,26 @@ let leaveVc;
 
 function writeOptions() { return { auth: { uid } }; }
 
+const MESSAGES_PAGE = 200;
+const serverCache = {};
+
+async function getServerMeta(code, fresh = false) {
+    if (!fresh && serverCache[code]) return serverCache[code];
+    const [nameSnap, ownerSnap] = await Promise.all([
+        get(ref(db, `servers/${code}/name`)),
+        get(ref(db, `servers/${code}/createdBy`))
+    ]);
+    if (!nameSnap.exists() && !ownerSnap.exists()) {
+        delete serverCache[code];
+        return { exists: false, name: null, createdBy: null };
+    }
+    return (serverCache[code] = { exists: true, name: nameSnap.val(), createdBy: ownerSnap.val() });
+}
+
+async function getServerReadOnly(code) {
+    const snap = await get(ref(db, `servers/${code}/readOnly`));
+    return snap.val() === true;
+}
 
 // ONLOAD
 window.onload = async () => {
@@ -241,7 +262,6 @@ window.onload = async () => {
         return;
     }
 
-    // Firebase Auth Mode
     auth.onAuthStateChanged(async (user) => {
         if (isHandlingSignup) return;
 
@@ -292,6 +312,7 @@ window.onload = async () => {
 };
 
 async function finishAppLoad() {
+    listenToStatusLists();
     listenToMuteStatus();
     const newUser = await loadSavedUser(uid);
 
@@ -379,32 +400,33 @@ async function handleEmailLogin(email, password) {
 async function handleEmailSignup(email, password, usernameInput) {
     console.log(`[Action] Attempting Email Signup for: ${email}`);
 
-    const cleanedUsername = usernameInput.trim();
-    if (!cleanedUsername || cleanedUsername.length > 24 || /[.#$\[\]",]/.test(cleanedUsername)) {
-        alert("Invalid username. Please keep it under 24 characters and avoid special characters.");
+    const check = validateUsername(usernameInput);
+    if (!check.ok) {
+        alert(check.error);
         return;
     }
+    const cleanedUsername = check.name;
 
     isHandlingSignup = true;
 
     try {
-        const usersSnap = await get(ref(db, "users"));
-        if (usersSnap.exists()) {
-            const users = usersSnap.val();
-            for (const uidKey in users) {
-                if (users[uidKey].username && users[uidKey].username.toLowerCase() === cleanedUsername.toLowerCase()) {
-                    alert("That username is already taken. Please choose another one.");
-                    isHandlingSignup = false; 
-                    return;
-                }
-            }
-        }
-
         const userCredential = await createUserWithEmailAndPassword(auth, email, password);
         const user = userCredential.user;
         console.log("%c[Action] Email signup successful. User created with UID:", "color: #2ecc71;", user.uid);
 
-        await set(ref(db, `users/${user.uid}/username`), cleanedUsername, writeOptions());
+        const claimed = await claimUsername(check.key, user.uid);
+        if (!claimed) {
+            await user.delete().catch(err => console.error("Cleanup of unused account failed:", err));
+            alert("Username is already taken. Choose another one.");
+            return;
+        }
+
+        try {
+            await set(ref(db, `users/${user.uid}/username`), cleanedUsername, writeOptions());
+        } catch (err) {
+            await releaseUsername(check.key, user.uid).catch(() => {});
+            throw err;
+        }
 
         await sendEmailVerification(user);
         console.log("%c[Action] Verification email sent.", "color: #2ecc71;");
@@ -551,14 +573,15 @@ async function loadSavedUser(currentUid) {
 
     const savedName = localStorage.getItem(`username_${currentUid}`);
     if (savedName && auth.currentUser && auth.currentUser.isAnonymous) {
-        username = savedName;
+        username = await claimGuestName(savedName, currentUid);
         usernameEl.textContent = username;
+        localStorage.setItem(`username_${currentUid}`, username);
         await set(ref(db, `users/${currentUid}/username`), username, writeOptions());
         return false;
     }
 
-    const num = Math.floor(1000 + Math.random() * 9000); 
-    username = `user${num}`;
+    const num = Math.floor(1000 + Math.random() * 9000);
+    username = await claimGuestName(`user${num}`, currentUid);
     usernameEl.textContent = username;
     localStorage.setItem(`username_${currentUid}`, username);
 
@@ -585,8 +608,8 @@ async function loadUserServers() {
             continue;
         }
 
-        const nameSnap = await get(ref(db, `servers/${code}/name`));
-        const name = nameSnap.exists() ? nameSnap.val() : `Server ${code}`;
+        const meta = await getServerMeta(code);
+        const name = (meta.exists && meta.name) ? meta.name : `Server ${code}`;
 
         myServers.push({ code, name });
         addServerToSidebar(code, name);
@@ -606,11 +629,9 @@ async function validateSavedServers() {
             continue;
         }
 
-        const serverRef = ref(db, `servers/${code}`);
-        const snapshot = await get(serverRef);
+        const meta = await getServerMeta(code);
 
-        if (snapshot.exists()) {
-            const serverData = snapshot.val();
+        if (meta.exists) {
             const memberRef = ref(db, `servers/${code}/members/${uid}`);
             const memberSnap = await get(memberRef);
 
@@ -618,7 +639,7 @@ async function validateSavedServers() {
                 console.log(`Migrating membership for server: ${code}`);
                 await set(memberRef, true, writeOptions());
                 validServers.push({ code, name });
-            } else if (memberSnap.exists() || (serverData && serverData.createdBy === uid)) {
+            } else if (memberSnap.exists() || (meta.createdBy === uid)) {
                 validServers.push({ code, name });
             } else {
                 console.log(`User is no longer a member of server: ${code}`);
@@ -815,14 +836,10 @@ function attachUIListeners() {
         headerReadOnlyBtnEl.addEventListener("click", async () => {
             if (!currentServer || currentServer === "public" || currentServer === "announcements") return;
             try {
-                const serverRef = ref(db, `servers/${currentServer}`);
-                const snap = await get(serverRef);
-                if (!snap.exists()) return;
+                const meta = await getServerMeta(currentServer);
+                if (!meta.exists || meta.createdBy !== uid) return;
 
-                const serverData = snap.val();
-                if (serverData.createdBy !== uid) return;
-
-                const newReadOnly = !serverData.readOnly;
+                const newReadOnly = !(await getServerReadOnly(currentServer));
                 await set(ref(db, `servers/${currentServer}/readOnly`), newReadOnly, writeOptions());
                 headerReadOnlyBtnEl.textContent = `Read-Only Mode: ${newReadOnly ? "On" : "Off"}`;
                 
@@ -934,18 +951,7 @@ function attachUIListeners() {
             const targetName = targetUser.trim();
 
             try {
-                const usersSnap = await get(ref(db, "users"));
-                let targetUid = null;
-
-                if (usersSnap.exists()) {
-                    const users = usersSnap.val();
-                    for (const uidKey in users) {
-                        if (users[uidKey].username === targetName) {
-                            targetUid = uidKey;
-                            break;
-                        }
-                    }
-                }
+                const targetUid = await findUidByUsername(targetName);
 
                 if (!targetUid) {
                     alert(`User @${targetName} was not found.`);
@@ -1059,9 +1065,8 @@ function attachUIListeners() {
             let canModerate = isAdmin;
             if (!canModerate && currentServer !== "public" && currentServer !== "announcements") {
                 try {
-                    const serverSnap = await get(ref(db, `servers/${currentServer}`));
-                    const serverData = serverSnap.exists() ? serverSnap.val() : null;
-                    if (serverData && serverData.createdBy === uid) {
+                    const meta = await getServerMeta(currentServer);
+                    if (meta.exists && meta.createdBy === uid) {
                         canModerate = true;
                     }
                 } catch (err) {
@@ -1106,21 +1111,7 @@ function attachUIListeners() {
                 const targetUsername = prompt("Enter username to ban/unban:");
                 if (!targetUsername) return;
 
-                const usersSnap = await get(ref(db, "users"));
-                if (!usersSnap.exists()) {
-                    alert("No users found.");
-                    return;
-                }
-
-                const users = usersSnap.val();
-                let targetUid = null;
-
-                for (const uidKey in users) {
-                    if (users[uidKey].username === targetUsername) {
-                        targetUid = uidKey;
-                        break;
-                    }
-                }
+                const targetUid = await findUidByUsername(targetUsername);
 
                 if (!targetUid) {
                     alert("User not found.");
@@ -1172,27 +1163,14 @@ function attachUIListeners() {
                 const targetUsername = prompt("Enter the username to hardware ban:");
                 if (!targetUsername) return;
 
-                const usersSnap = await get(ref(db, "users"));
-                if (!usersSnap.exists()) {
-                    alert("No users database found.");
-                    break;
-                }
-
-                let targetUid = null;
-                let targetHwid = null;
-
-                usersSnap.forEach(child => {
-                    const userData = child.val();
-                    if (userData.username === targetUsername) {
-                        targetUid = child.key;
-                        targetHwid = userData.hwid;
-                    }
-                });
+                const targetUid = await findUidByUsername(targetUsername);
 
                 if (!targetUid) {
                     alert(`User @${targetUsername} not found.`);
                     break;
                 }
+
+                const targetHwid = (await get(ref(db, `users/${targetUid}/hwid`))).val();
 
                 if (!targetHwid) {
                     alert(`User @${targetUsername} has no registered HWID.`);
@@ -1233,12 +1211,11 @@ function attachUIListeners() {
                 }
 
                 const adminUids = Object.keys(adminsSnap.val());
-                const usersSnap = await get(ref(db, "users"));
-                const users = usersSnap.exists() ? usersSnap.val() : {};
 
-                const adminUsernames = adminUids.map(adminUid => {
-                    return users[adminUid]?.username || adminUid;
-                });
+                const adminUsernames = await Promise.all(adminUids.map(async adminUid => {
+                    const nameSnap = await get(ref(db, `users/${adminUid}/username`));
+                    return nameSnap.val() || adminUid;
+                }));
 
                 alert(`Admins:\n${adminUsernames.join("\n")}`);
                 break;
@@ -1248,21 +1225,7 @@ function attachUIListeners() {
                 const targetUsername = prompt("Enter username to mute/unmute:");
                 if (!targetUsername) return;
 
-                const usersSnap = await get(ref(db, "users"));
-                if (!usersSnap.exists()) {
-                    alert("No users found.");
-                    return;
-                }
-
-                const users = usersSnap.val();
-                let targetUid = null;
-
-                for (const uidKey in users) {
-                    if (users[uidKey].username === targetUsername) {
-                        targetUid = uidKey;
-                        break;
-                    }
-                }
+                const targetUid = await findUidByUsername(targetUsername);
 
                 if (!targetUid) {
                     alert("User not found.");
@@ -1294,27 +1257,108 @@ function attachUIListeners() {
 }
 
 
+// USERNAME INDEX
+const USERNAME_MAX_LEN = 24;
+const USERNAME_FORBIDDEN = /[.#$\[\]\/",<>]|[\p{C}\p{Zl}\p{Zp}]|[\u034F\u115F\u1160\u17B4\u17B5\u2800\u3164\uFFA0]/u;
+
+function usernameKey(name) {
+    return String(name).normalize("NFC").toLowerCase();
+}
+
+function validateUsername(raw) {
+    const name = String(raw ?? "").trim();
+    const key = usernameKey(name);
+
+    if (!name) return { ok: false, error: "Invalid username." };
+    if (Array.from(name).length > USERNAME_MAX_LEN) {
+        return { ok: false, error: `Username must be ${USERNAME_MAX_LEN} characters max.` };
+    }
+    if (USERNAME_FORBIDDEN.test(name)) {
+        return { ok: false, error: "Invalid username." };
+    }
+    if (/[^\S ]/.test(name) || / {2,}/.test(name)) {
+        return { ok: false, error: "Invalid username." };
+    }
+    if (/\p{M}{3,}/u.test(name)) {
+        return { ok: false, error: "Invalid username." };
+    }
+    if (!/[\p{L}\p{N}\p{S}]/u.test(name)) {
+        return { ok: false, error: "Invalid username." };
+    }
+    if (new TextEncoder().encode(key).length > 200) {
+        return { ok: false, error: "Username is too long." };
+    }
+    return { ok: true, name, key };
+}
+
+async function claimUsername(key, ownerUid) {
+    const res = await runTransaction(ref(db, `usernames/${key}`), cur =>
+        (cur === null || cur === ownerUid) ? ownerUid : undefined
+    );
+    return res.committed;
+}
+
+async function releaseUsername(key, ownerUid) {
+    const r = ref(db, `usernames/${key}`);
+    const snap = await get(r);
+    if (snap.val() === ownerUid) await remove(r);
+}
+
+async function findUidByUsername(name) {
+    const key = usernameKey(String(name ?? "").trim());
+    if (!key || key.length > 200 || USERNAME_FORBIDDEN.test(key)) return null;
+    const snap = await get(ref(db, `usernames/${key}`));
+    return snap.exists() ? snap.val() : null;
+}
+
+async function claimGuestName(desired, ownerUid) {
+    let name = desired;
+    for (let attempt = 0; attempt < 8; attempt++) {
+        const check = validateUsername(name);
+        if (check.ok && await claimUsername(check.key, ownerUid)) return check.name;
+        name = `user${Math.floor(10000 + Math.random() * 90000)}`;
+    }
+    name = `user${ownerUid.slice(0, 10)}`;
+    const check = validateUsername(name);
+    if (check.ok) await claimUsername(check.key, ownerUid).catch(() => {});
+    return name;
+}
+
+
 // USERNAME MANAGEMENT
 async function changeUsername() {
     const name = prompt("Enter new username:");
     if (!name) return;
 
-    const cleaned = name.trim();
-    if (!cleaned || cleaned.length > 24 || /[.#$\[\]",]/.test(cleaned)) {
-        alert("Invalid username.");
+    const check = validateUsername(name);
+    if (!check.ok) {
+        alert(check.error);
         return;
     }
+    const cleaned = check.name;
 
     if (cleaned === username) return;
 
-    const usersSnap = await get(ref(db, "users"));
-    if (usersSnap.exists()) {
-        const users = usersSnap.val();
-        for (const uidKey in users) {
-            if (users[uidKey].username && users[uidKey].username.toLowerCase() === cleaned.toLowerCase()) {
-                alert("Username already taken.");
-                return;
-            }
+    if (uid) {
+        const oldKey = username ? usernameKey(username) : null;
+
+        const claimed = await claimUsername(check.key, uid);
+        if (!claimed) {
+            alert("Username already taken.");
+            return;
+        }
+
+        try {
+            await set(ref(db, `users/${uid}/username`), cleaned, writeOptions());
+        } catch (err) {
+            console.error("Username change failed:", err);
+            if (check.key !== oldKey) await releaseUsername(check.key, uid).catch(() => {});
+            alert("Couldn't change your username. Please try again.");
+            return;
+        }
+
+        if (oldKey && oldKey !== check.key) {
+            releaseUsername(oldKey, uid).catch(err => console.error("Releasing old username failed:", err));
         }
     }
 
@@ -1323,8 +1367,6 @@ async function changeUsername() {
     localStorage.setItem("username", username);
 
     if (!uid) return;
-
-    await set(ref(db, `users/${uid}/username`), username, writeOptions());
 
     myServers.forEach(server => {
         const userRef = ref(db, `servers/${server.code}/activeUsers/${uid}`);
@@ -1481,8 +1523,20 @@ function listenToMuteStatus() {
     if (muteUnsub) muteUnsub();
 
     const myMuteRef = ref(db, `mutes/${uid}`);
+    let firstSnap = true;
     muteUnsub = onValue(myMuteRef, (snap) => {
+        const wasMuted = isMuted;
         isMuted = snap.exists();
+
+        if (firstSnap) {
+            firstSnap = false;
+            if (isMuted && !isAdmin) {
+                setInputDisabledState(true, "You do not have permission to message in Acetyl Client");
+            }
+            return;
+        }
+
+        if (isMuted === wasMuted) return;
 
         if (currentServer && currentServer !== "system") {
             if (isMuted && !isAdmin) {
@@ -1523,14 +1577,13 @@ async function toggleKickUser(serverId, targetUid, targetUsername) {
         return;
     }
 
-    const serverSnap = await get(ref(db, `servers/${serverId}`));
-    if (!serverSnap.exists()) {
+    const meta = await getServerMeta(serverId);
+    if (!meta.exists) {
         alert("Server not found.");
         return;
     }
-    const serverData = serverSnap.val();
 
-    const isOwner = serverData.createdBy === uid;
+    const isOwner = meta.createdBy === uid;
     if (!isOwner && !isAdmin) {
         alert("Only the server owner or an admin can kick users.");
         return;
@@ -1676,7 +1729,7 @@ async function switchServer(serverId) {
 
         messagesRef = ref(db, "servers/announcements/messages");
 
-        const announcementsQuery = query(messagesRef, orderByChild("timestamp"));
+        const announcementsQuery = query(messagesRef, orderByChild("timestamp"), limitToLast(MESSAGES_PAGE));
 
         messagesListEl.innerHTML = "";
         lastMessage = null;
@@ -1726,17 +1779,22 @@ async function switchServer(serverId) {
         currentKickUnsub = null;
     }
 
-    const serverRef = ref(db, `servers/${serverId}`);
-    const serverSnap = await get(serverRef);
+    const meta = serverId === "public"
+        ? { exists: true, name: "Public", createdBy: null }
+        : await getServerMeta(serverId, true);
 
-    if (!serverSnap.exists()) {
+    if (!meta.exists) {
         alert("Server not found.");
         await validateSavedServers();
         if (serverId !== "public") switchServer("public");
         return;
     }
 
-    const data = serverSnap.val();
+    const data = {
+        name: meta.name,
+        createdBy: meta.createdBy,
+        readOnly: await getServerReadOnly(serverId)
+    };
     const serverName = serverId === "public" ? "Public" : (data.name || serverId);
     const isOwner = data.createdBy === uid;
     const isReadOnly = !!data.readOnly;
@@ -1806,12 +1864,12 @@ async function switchServer(serverId) {
 
     messagesRef = ref(db, `servers/${serverId}/messages`);
     
-    const messagesQuery = query(messagesRef, orderByChild("timestamp"));
+    const messagesQuery = query(messagesRef, orderByChild("timestamp"), limitToLast(MESSAGES_PAGE));
     
     messagesListEl.innerHTML = "";
     lastMessage = null;
 
-    unsubscribe = onChildAdded(messagesQuery, (snap) => {
+    const offAdded = onChildAdded(messagesQuery, (snap) => {
         const msg = { id: snap.key, ...snap.val() };
 
         if (msg.isDM) {
@@ -1832,13 +1890,15 @@ async function switchServer(serverId) {
         maybeNotify(msg, serverId);
     });
 
-    onChildRemoved(messagesQuery, (snap) => {
+    const offRemoved = onChildRemoved(messagesQuery, (snap) => {
         const deletedId = snap.key;
         const msgEl = messagesListEl.querySelector(`[data-id="${deletedId}"]`);
         if (msgEl) {
             msgEl.remove();
         }
     });
+
+    unsubscribe = () => { offAdded(); offRemoved(); };
 
     if (currentVoiceServer === serverId) {
         switchView("voice");
@@ -1983,15 +2043,14 @@ async function joinServer() {
         return;
     }
 
-    const serverRef = ref(db, `servers/${code}`);
-    const snapshot = await get(serverRef);
+    const meta = await getServerMeta(code, true);
 
-    if (!snapshot.exists()) {
+    if (!meta.exists) {
         alert("Server not found.");
         return;
     }
 
-    let name = snapshot.val().name || `Server ${code}`;
+    let name = meta.name || `Server ${code}`;
     
     await Promise.all([
         set(ref(db, `servers/${code}/members/${uid}`), true, writeOptions()),
@@ -2094,9 +2153,8 @@ async function leaveServer(code) {
 
     let isOwner = false;
     try {
-        const serverSnap = await get(ref(db, `servers/${code}`));
-        const serverData = serverSnap.exists() ? serverSnap.val() : null;
-        isOwner = serverData && serverData.createdBy === uid;
+        const meta = await getServerMeta(code);
+        isOwner = meta.exists && meta.createdBy === uid;
     } catch (err) {
         console.error("Failed to check server ownership:", err);
     }
@@ -2105,6 +2163,7 @@ async function leaveServer(code) {
     if (!confirm(`Are you sure you want to ${actionText}?`)) return;
 
     if (isOwner) {
+        delete serverCache[code];
         await remove(ref(db, `servers/${code}`), writeOptions());
     } else {
         await Promise.all([
@@ -2211,7 +2270,6 @@ async function sendMessage() {
     let fileName = null;
     let fileType = null;
 
-    // File upload
     if (file) {
         try {
             fileUrl = await uploadFile(file);
@@ -2225,20 +2283,7 @@ async function sendMessage() {
     }
 
     if (dm) {
-        const usersSnap = await get(ref(db, "users"));
-        if (!usersSnap.exists()) {
-            alert("No users found.");
-            return;
-        }
-
-        let targetUid = null;
-
-        usersSnap.forEach(child => {
-            const userData = child.val();
-            if (userData.username === dm.mention) {
-                targetUid = child.key;
-            }
-        });
+        const targetUid = await findUidByUsername(dm.mention);
 
         if (!targetUid) {
             alert(`User @${dm.mention} does not exist.`);
@@ -2258,7 +2303,7 @@ async function sendMessage() {
         };
 
         await push(messagesRef, dmMessage, writeOptions());
-        enforceMessageLimit();
+        enforceMessageLimit().catch(err => console.error("Message cleanup failed:", err));
     } else {
         const messageData = {
             text: text || null,
@@ -2270,7 +2315,7 @@ async function sendMessage() {
         };
 
         await push(messagesRef, messageData, writeOptions());
-        enforceMessageLimit();
+        enforceMessageLimit().catch(err => console.error("Message cleanup failed:", err));
     }
 
     messageInputEl.innerHTML = "";
@@ -2346,10 +2391,7 @@ async function postAnnouncement() {
 async function sendBotMessage(serverId, text, action = null, bypassReadOnly = false) {
     if (!serverId) return null;
     try {
-        const serverRef = ref(db, `servers/${serverId}`);
-        const serverSnap = await get(serverRef);
-
-        if (!bypassReadOnly && serverSnap.exists() && serverSnap.val().readOnly) {
+        if (!bypassReadOnly && await getServerReadOnly(serverId)) {
             return null;
         }
 
@@ -2374,34 +2416,35 @@ async function sendBotMessage(serverId, text, action = null, bypassReadOnly = fa
 }
 
 
-// MESSAGE LIMIT ENFORCEMENT
+// MESSAGE LIMIT
+let sendsSinceCleanup = 0;
+
 async function enforceMessageLimit() {
     if (!messagesRef) return;
+    if (++sendsSinceCleanup < 10) return;
+    sendsSinceCleanup = 0;
 
-    const snapshot = await get(messagesRef);
-    if (!snapshot.exists()) return;
+    const listRef = messagesRef;
+    const token = await auth.currentUser.getIdToken();
+    const res = await fetch(`${listRef.toString()}.json?shallow=true&auth=${token}`);
+    if (!res.ok) return;
 
-    const messages = snapshot.val();
-    const keys = Object.keys(messages);
+    const keys = Object.keys((await res.json()) || {}).sort();
+    const excess = keys.length - 200;
+    if (excess <= 0) return;
 
-    if (keys.length > 200) {
-        const excess = keys.length - 200;
-        const toDelete = keys.slice(0, excess);
-
-        for (const key of toDelete) {
-            const msgData = messages[key];
-
-            if (msgData.fileUrl) {
-                const filename = msgData.fileUrl.split("/").pop();
-                const deleteUrl = UPLOAD_URL.replace("/upload", "") + "/delete-file?name=" + filename;
-
-                fetch(deleteUrl, { method: "DELETE" })
-                    .catch(err => console.error("File delete failed:", err));
-            }
-
-            await remove(child(messagesRef, key), writeOptions());
+    const oldest = await get(query(listRef, orderByKey(), limitToFirst(excess)));
+    const jobs = [];
+    oldest.forEach(snap => {
+        const msgData = snap.val();
+        if (msgData && msgData.fileUrl) {
+            const filename = msgData.fileUrl.split("/").pop();
+            fetch(UPLOAD_URL.replace("/upload", "") + "/delete-file?name=" + filename, { method: "DELETE" })
+                .catch(err => console.error("File delete failed:", err));
         }
-    }
+        jobs.push(remove(child(listRef, snap.key), writeOptions()));
+    });
+    await Promise.all(jobs);
 }
 
 
@@ -2531,7 +2574,6 @@ function displayMessage(msg, isGrouped) {
         wrapper.appendChild(joinVoiceBtn);
     }
 
-    // File Content
     if (msg.fileUrl) {
         const fileWrapper = document.createElement("div");
         fileWrapper.classList.add("file-message");
@@ -2614,7 +2656,6 @@ function displayAnnouncement(msg) {
         fileWrapper.classList.add("file-message");
 
         if (msg.fileType && msg.fileType.startsWith("image/")) {
-            // Image preview
             const imgEl = document.createElement("img");
             imgEl.src = msg.fileUrl;
             imgEl.classList.add("server-image");
@@ -2629,7 +2670,6 @@ function displayAnnouncement(msg) {
 
             fileWrapper.appendChild(imgEl);
         } else {
-            // File box
             const fileBox = document.createElement("div");
             fileBox.classList.add("file-box");
 
@@ -2704,24 +2744,43 @@ function getProfile(targetUid, onUpdate) {
 
     const fallback = { username: "Loading...", isAdmin: false, isOg: false, pfpUrl: "/client/assets/pfp.png" };
 
-    Promise.all([
+    profileLoads[targetUid] ??= Promise.all([
         get(ref(db, `users/${targetUid}`)),
-        get(ref(db, `status/admins/${targetUid}`)),
-        get(ref(db, `status/og/${targetUid}`))
-    ]).then(([userSnap, adminSnap, ogSnap]) => {
+        statusReady || Promise.resolve()
+    ]).then(([userSnap]) => {
         const userData = userSnap.exists() ? userSnap.val() : {};
-        const profile = {
+        return (userCache[targetUid] = {
             username: userData.username || "Unknown User",
             pfpUrl: userData.pfpUrl || "/client/assets/pfp.png",
-            isAdmin: adminSnap.exists() && adminSnap.val() === true,
-            isOg: ogSnap.exists() && ogSnap.val() === true
-        };
+            isAdmin: adminUids.has(targetUid),
+            isOg: ogUids.has(targetUid)
+        });
+    }).catch(err => {
+        delete profileLoads[targetUid];
+        console.error("Profile resolution failed:", err);
+    });
 
-        userCache[targetUid] = profile;
-        if (onUpdate) onUpdate(profile);
-    }).catch(err => console.error("Profile resolution failed:", err));
+    if (onUpdate) profileLoads[targetUid].then(p => { if (p) onUpdate(p); });
 
     return fallback;
+}
+
+const adminUids = new Set();
+const ogUids = new Set();
+let statusReady = null;
+const profileLoads = {};
+
+function listenToStatusLists() {
+    if (statusReady) return;
+    const watch = (path, set) => new Promise(resolve => {
+        let first = true;
+        onValue(ref(db, path), (snap) => {
+            set.clear();
+            snap.forEach(c => { if (c.val() === true) set.add(c.key); });
+            if (first) { first = false; resolve(); }
+        }, () => resolve());
+    });
+    statusReady = Promise.all([watch("status/admins", adminUids), watch("status/og", ogUids)]);
 }
 
 
@@ -2887,7 +2946,6 @@ function setupActiveUserListener(code) {
 
     const isPublic = (code === "public" || code === "announcements");
     const activeRef = ref(db, `servers/${code}/activeUsers`);
-    const serverRef = ref(db, `servers/${code}`);
 
     activeUsersUnsub = onValue(activeRef, (snap) => {
         activeMembersListEl.innerHTML = "";
@@ -2897,12 +2955,12 @@ function setupActiveUserListener(code) {
             return;
         }
 
-        const fetchOwner = isPublic ? Promise.resolve(null) : get(serverRef);
+        const fetchOwner = isPublic ? Promise.resolve(null) : getServerMeta(code);
 
-        fetchOwner.then((serverSnap) => {
+        fetchOwner.then((meta) => {
             let ownerUid = null;
-            if (serverSnap && serverSnap.exists()) {
-                ownerUid = serverSnap.val().createdBy;
+            if (meta && meta.exists) {
+                ownerUid = meta.createdBy;
             }
 
             snap.forEach((childSnap) => {
@@ -2913,12 +2971,9 @@ function setupActiveUserListener(code) {
 
                 const li = document.createElement("li");
 
-                Promise.all([
-                    get(ref(db, `status/admins/${userUid}`)),
-                    get(ref(db, `status/og/${userUid}`))
-                ]).then(([adminSnap, ogSnap]) => {
-                    const isUserAdmin = adminSnap.exists() && adminSnap.val() === true;
-                    const isUserOg = ogSnap.exists() && ogSnap.val() === true;
+                (statusReady || Promise.resolve()).then(() => {
+                    const isUserAdmin = adminUids.has(userUid);
+                    const isUserOg = ogUids.has(userUid);
 
                     if (isOwner && isUserAdmin) {
                         li.innerHTML = `<span class="member-list-admin">${username}</span> <i class="fa-solid fa-circle-check admin-badge" title="Admin"></i> <span title="Server owner">👑</span>`;
@@ -2970,28 +3025,24 @@ async function loadAllMembers(code) {
     kickedMembersListEl.innerHTML = "";
 
     try {
-        const [membersSnap, kickedSnap, serverSnap] = await Promise.all([
+        const [membersSnap, kickedSnap, serverMeta] = await Promise.all([
             get(ref(db, `servers/${code}/members`)),
             get(ref(db, `servers/${code}/kicked`)),
-            get(ref(db, `servers/${code}`))
+            getServerMeta(code),
+            statusReady || Promise.resolve()
         ]);
 
         allMembersListEl.innerHTML = "";
 
-        const serverData = serverSnap.exists() ? serverSnap.val() : null;
-        const ownerUid = serverData ? serverData.createdBy : null;
-        const isOwnerForKicks = serverData && serverData.createdBy === uid;
+        const ownerUid = serverMeta.exists ? serverMeta.createdBy : null;
+        const isOwnerForKicks = ownerUid === uid;
         const canManageKicks = isOwnerForKicks || isAdmin;
 
         if (membersSnap.exists()) {
             const memberUids = Object.keys(membersSnap.val());
 
             for (const memberUid of memberUids) {
-                const [userSnap, adminSnap, ogSnap] = await Promise.all([
-                    get(ref(db, `users/${memberUid}/username`)),
-                    get(ref(db, `status/admins/${memberUid}`)),
-                    get(ref(db, `status/og/${memberUid}`))
-                ]);
+                const userSnap = await get(ref(db, `users/${memberUid}/username`));
 
                 if (!userSnap.exists()) {
                     await remove(ref(db, `servers/${code}/members/${memberUid}`), writeOptions());
@@ -2999,8 +3050,8 @@ async function loadAllMembers(code) {
                 }
 
                 const username = userSnap.val();
-                const isUserAdmin = adminSnap.exists() && adminSnap.val() === true;
-                const isUserOg = ogSnap.exists() && ogSnap.val() === true;
+                const isUserAdmin = adminUids.has(memberUid);
+                const isUserOg = ogUids.has(memberUid);
                 const isOwner = !isPublic && (memberUid === ownerUid);
 
                 const li = document.createElement("li");
@@ -5230,16 +5281,14 @@ async function handleInvite() {
             return false;
         }
 
-        const serverRef = ref(db, `servers/${joinCode}`);
-        const snapshot = await get(serverRef);
+        const meta = await getServerMeta(joinCode, true);
 
-        if (!snapshot.exists()) {
+        if (!meta.exists) {
             alert("Invalid invite link.");
             return false;
         }
 
-        const serverData = snapshot.val();
-        const serverName = serverData.name || `Server ${joinCode}`;
+        const serverName = meta.name || `Server ${joinCode}`;
 
         if (uid) {
             await Promise.all([
@@ -5328,7 +5377,12 @@ const appStartTime = Date.now();
 function setupNotificationListener(serverId) {
     if (notificationUnsubs[serverId]) return;
 
-    const refMessages = ref(db, `servers/${serverId}/messages`);
+    const refMessages = query(
+        ref(db, `servers/${serverId}/messages`),
+        orderByChild("timestamp"),
+        startAt((lastRead[serverId] || 0) + 1),
+        limitToLast(100)
+    );
     let isInitialNotificationLoad = true;
     
     notificationUnsubs[serverId] = onChildAdded(refMessages, (snapshot) => {
@@ -5386,9 +5440,8 @@ async function showMessageContextMenu(e, msg) {
     let isOwner = false;
     if (currentServer !== "public" && currentServer !== "announcements" && currentServer !== "system") {
         try {
-            const serverSnap = await get(ref(db, `servers/${currentServer}`));
-            const serverData = serverSnap.exists() ? serverSnap.val() : null;
-            if (serverData && serverData.createdBy === uid) {
+            const meta = await getServerMeta(currentServer);
+            if (meta.exists && meta.createdBy === uid) {
                 isOwner = true;
             }
         } catch (err) {
@@ -5465,9 +5518,8 @@ async function showServerContextMenu(e, serverCode) {
     let isOwner = false;
     if (!isSystem) {
         try {
-            const serverSnap = await get(ref(db, `servers/${serverCode}`));
-            const serverData = serverSnap.exists() ? serverSnap.val() : null;
-            isOwner = serverData && serverData.createdBy === uid;
+            const meta = await getServerMeta(serverCode);
+            isOwner = meta.exists && meta.createdBy === uid;
         } catch (err) {
             console.error("Failed to check server ownership:", err);
         }
