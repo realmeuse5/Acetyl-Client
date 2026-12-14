@@ -7,13 +7,13 @@ import {
 } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyCCkGeSLChYMN6GsJSKDKvqgFEfvm7UjKQ",
-  authDomain: "discord-gg-abd53.firebaseapp.com",
-  databaseURL: "https://discord-gg-abd53-default-rtdb.firebaseio.com",
-  projectId: "discord-gg-abd53",
-  storageBucket: "discord-gg-abd53.firebasestorage.app",
-  messagingSenderId: "29132435438",
-  appId: "1:29132435438:web:6602c5cd4cbb853a8128ff"
+  apiKey: "AIzaSyAto5gAXUOD6ujy8n-PWj70MdLH5FgEPis",
+  authDomain: "discord-gg-temp.firebaseapp.com",
+  databaseURL: "https://discord-gg-temp-default-rtdb.firebaseio.com",
+  projectId: "discord-gg-temp",
+  storageBucket: "discord-gg-temp.firebasestorage.app",
+  messagingSenderId: "62235479285",
+  appId: "1:62235479285:web:71fad821b66725bfc689bc"
 };
 
 // Initialize Firebase
@@ -22,10 +22,8 @@ const app = initializeApp(firebaseConfig);
 export const db = getDatabase(app);
 export const auth = getAuth(app);
 
-// --- Hybrid mode flag
 export let noAuthMode = false;
 
-// Detect if IndexedDB is blocked
 async function isIndexedDBBlocked() {
     return new Promise(resolve => {
         let dbTest;

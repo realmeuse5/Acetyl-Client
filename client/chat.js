@@ -2745,10 +2745,11 @@ function getProfile(targetUid, onUpdate) {
     const fallback = { username: "Loading...", isAdmin: false, isOg: false, pfpUrl: "/client/assets/pfp.png" };
 
     profileLoads[targetUid] ??= Promise.all([
-        get(ref(db, `users/${targetUid}`)),
+        get(ref(db, `users/${targetUid}/username`)),
+        get(ref(db, `users/${targetUid}/pfpUrl`)),
         statusReady || Promise.resolve()
-    ]).then(([userSnap]) => {
-        const userData = userSnap.exists() ? userSnap.val() : {};
+    ]).then(([nameSnap, pfpSnap]) => {
+        const userData = { username: nameSnap.val(), pfpUrl: pfpSnap.val() };
         return (userCache[targetUid] = {
             username: userData.username || "Unknown User",
             pfpUrl: userData.pfpUrl || "/client/assets/pfp.png",
