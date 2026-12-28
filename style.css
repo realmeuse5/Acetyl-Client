@@ -164,7 +164,7 @@ body {
 #section-3 video {
     max-height: 500px;
     object-fit: cover;
-    border-radius: 35px;
+    border-radius: 30px;
     clip-path: inset(0 2px 2px 0); 
     box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
 }
