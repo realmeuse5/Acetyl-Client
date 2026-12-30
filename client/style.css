@@ -1702,7 +1702,10 @@ a {
     top: 0;
     left: 0;
     width: 100vw;
-    background: linear-gradient(to top, #000000 0%, #121214 40%, #121214 100%);
+    background:
+        radial-gradient(circle at 20% 20%, rgba(78, 0, 202, 0.14), transparent 45%),
+        radial-gradient(circle at 80% 80%, rgba(255, 0, 68, 0.10), transparent 45%),
+        linear-gradient(to top, #000000 0%, #121214 45%, #121214 100%);
     height: 100vh;
     display: flex;
     align-items: center;
@@ -1712,12 +1715,10 @@ a {
 
 #auth-card {
     background-color: #1a1a1e;
-    border: 1px solid #29292d;
     padding: 32px;
     border-radius: 12px;
     width: 100%;
-    max-width: 420px;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+    max-width: 400px;
     box-sizing: border-box;
     font-family: 'DM Sans', sans-serif;
 }
@@ -1731,18 +1732,12 @@ a {
 }
 
 #auth-card a {
-    color: #96979e;
-    background: linear-gradient(90deg, #ffffff 50%, #96979e 50%);
-    background-size: 200% 100%;
-    background-position: 100% 0; 
-    -webkit-background-clip: text;
-    background-clip: text;
-    color: transparent;
-    transition: background-position 0.5s ease;
+    color: #fff;
+    text-decoration: none;
 }
 
 #auth-card a:hover {
-    background-position: 0% 0;
+    text-decoration: underline;
 }
 
 .auth-view h1 {
@@ -1750,6 +1745,8 @@ a {
     font-size: 1.5rem;
     text-align: center;
     margin: 0;
+    font-family: 'Cal Sans', sans-serif;
+    font-weight: 500;
 }
 
 .auth-view p {
@@ -1790,7 +1787,7 @@ a {
     font-size: 1rem;
     box-sizing: border-box;
     outline: none;
-    font-family: sans-serif;
+    font-family: 'DM Sans', sans-serif;
 }
 
 #login-submit-btn {

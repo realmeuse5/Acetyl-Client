@@ -96,6 +96,7 @@ let deviceBanned = false;
 let turnstileLoaded = false;
 let imageModal = null;
 let imageModalImg = null;
+let authSliding = false;
 
 
 // UI ELEMENTS
@@ -455,8 +456,7 @@ async function handleEmailSignup(email, password, usernameInput) {
         
         const loginView = document.getElementById("login-view");
         const signupView = document.getElementById("signup-view");
-        if (signupView) signupView.style.display = "none";
-        if (loginView) loginView.style.display = "block";
+        if (signupView && loginView) slideAuthView(signupView, loginView);
 
     } catch (error) {
         console.error("[Action Error] Email signup failed:", error);
@@ -517,57 +517,71 @@ async function handleLogout() {
     }
 }
 
+async function slideAuthView(from, to) {
+    if (authSliding) return;
+    authSliding = true;
+
+    const card = document.getElementById("auth-card");
+    const dir = to.id === "signup-view" ? 1 : -1;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const shown = { opacity: 1, transform: "translateX(0)" };
+    const offset = x => ({ opacity: 0, transform: `translateX(${x}px)` });
+    const startHeight = card.offsetHeight;
+    card.style.overflow = "hidden";
+
+    try {
+        const out = from.animate([shown, offset(-40 * dir)],
+            { duration: still ? 0 : 130, easing: "ease-in", fill: "forwards" });
+        await out.finished;
+
+        from.style.display = "none";
+        out.cancel();
+        to.style.display = "block";
+
+        card.animate([{ height: `${startHeight}px` }, { height: `${card.offsetHeight}px` }],
+            { duration: still ? 0 : 220, easing: "ease" });
+
+        await to.animate([offset(40 * dir), shown],
+            { duration: still ? 0 : 220, easing: "ease-out" }).finished;
+    } finally {
+        card.style.overflow = "";
+        authSliding = false;
+    }
+}
+
 function initAuthScreenUI() {
     const loginView = document.getElementById("login-view");
     const signupView = document.getElementById("signup-view");
-    const showSignupBtn = document.getElementById("show-signup-btn");
-    const showLoginBtn = document.getElementById("show-login-btn");
-    
-    const loginForm = document.getElementById("login-form");
-    const signupForm = document.getElementById("signup-form");
-    const anonymousBtn = document.getElementById("anonymous-continue-btn");
 
-    if (showSignupBtn) {
-        showSignupBtn.addEventListener("click", (e) => {
-            e.preventDefault();
-            loginView.style.display = "none";
-            signupView.style.display = "block";
-        });
-    }
+    document.getElementById("show-signup-btn")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        slideAuthView(loginView, signupView);
+    });
 
-    if (showLoginBtn) {
-        showLoginBtn.addEventListener("click", (e) => {
-            e.preventDefault();
-            signupView.style.display = "none";
-            loginView.style.display = "block";
-        });
-    }
+    document.getElementById("show-login-btn")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        slideAuthView(signupView, loginView);
+    });
 
-    if (loginForm) {
-        loginForm.addEventListener("submit", (e) => {
-            e.preventDefault();
-            const email = document.getElementById("login-email").value;
-            const pass = document.getElementById("login-password").value;
-            handleEmailLogin(email, pass);
-        });
-    }
+    document.getElementById("login-form")?.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const email = document.getElementById("login-email").value;
+        const pass = document.getElementById("login-password").value;
+        handleEmailLogin(email, pass);
+    });
 
-    if (signupForm) {
-        signupForm.addEventListener("submit", (e) => {
-            e.preventDefault();
-            const email = document.getElementById("signup-email").value;
-            const usernameInput = document.getElementById("signup-username").value;
-            const pass = document.getElementById("signup-password").value;
-            handleEmailSignup(email, pass, usernameInput);
-        });
-    }
+    document.getElementById("signup-form")?.addEventListener("submit", (e) => {
+        e.preventDefault();
+        const email = document.getElementById("signup-email").value;
+        const usernameInput = document.getElementById("signup-username").value;
+        const pass = document.getElementById("signup-password").value;
+        handleEmailSignup(email, pass, usernameInput);
+    });
 
-    if (anonymousBtn) {
-        anonymousBtn.addEventListener("click", (e) => {
-            e.preventDefault();
-            handleAnonymousLogin();
-        });
-    }
+    document.getElementById("anonymous-continue-btn")?.addEventListener("click", (e) => {
+        e.preventDefault();
+        handleAnonymousLogin();
+    });
 }
 
 
